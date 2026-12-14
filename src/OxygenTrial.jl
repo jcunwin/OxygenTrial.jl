@@ -119,7 +119,7 @@ end
     if !isvalidnumber(params["firstnumber"]) || !isvalidnumber(params["secondnumber"])
         return "There was a problem with one or more of your numbers."
     end
-    res = add(parse(Int, params["firstnumber"]), parse(Int, params["secondnumber"]))
+    res = add(parse(Float64, params["firstnumber"]), parse(Float64, params["secondnumber"]))
     return html("<p><strong>$(params["firstnumber"]) + $(params["secondnumber"]) = $res</strong></p>")
 end
 
