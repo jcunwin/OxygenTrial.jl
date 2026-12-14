@@ -8,7 +8,7 @@ using Oxygen
 @oxidize
 using Dates
 using OpenIDConnect
-using JSON3
+using JSON: JSON
 using HTTP
 using Random
 
@@ -232,7 +232,7 @@ end
                          ["Authorization" => "Bearer " * tokens["access_token"]];
                          ctx.http_tls_opts...)
 
-    id = create_session(JSON3.read(user_info.body, Dict{String,Any}))
+    id = create_session(JSON.parse(user_info.body; dicttype=Dict{String,Any}))
     return HTTP.Response(303, [
         "Location" => "/profile",
         set_cookie(SESSION_COOKIE, id, SESSION_SECONDS),

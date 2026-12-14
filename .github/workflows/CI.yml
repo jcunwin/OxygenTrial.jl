@@ -23,9 +23,8 @@ jobs:
       fail-fast: false
       matrix:
         version:
-          - '1.11'
+          - '1.13'
           #- 'lts'
-          - '1.12'
           - 'pre'
         os:
           - ubuntu-latest
