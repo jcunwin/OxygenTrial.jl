@@ -1,6 +1,6 @@
 module OxygenTrial
 
-const APP_VERSION = "260205.0"
+const APP_VERSION = "261214.0"
 
 export APP_VERSION
 
@@ -10,13 +10,39 @@ using Dates
 using OpenIDConnect
 using JSON3
 using HTTP
+using Random
+
+# The Auth0 context is created on first use, not at the top level: top-level code
+# runs during precompilation, before `.env` is loaded, and `OIDCCtx` makes a
+# network request to the issuer.
+const AUTH0_CONTEXT = Ref{Union{Nothing,OIDCCtx}}(nothing)
+const AUTH0_LOCK = ReentrantLock()
+
+function auth0_context()
+    lock(AUTH0_LOCK) do
+        if isnothing(AUTH0_CONTEXT[])
+            # You get these from your Auth0 Dashboard (Regular Web App)
+            names = ("AUTH0_DOMAIN", "AUTH0_CALLBACK_URL", "AUTH0_CLIENT_ID", "AUTH0_CLIENT_SECRET")
+            missing_names = filter(name -> isempty(Base.get(ENV, name, "")), collect(names))
+            isempty(missing_names) || error("Missing environment variables: $(join(missing_names, ", "))")
+            domain, redirect_uri, client_id, client_secret = (ENV[name] for name in names)
+            AUTH0_CONTEXT[] = OIDCCtx("https://" * domain, redirect_uri, client_id, client_secret;
+                                      state_timeout_secs=300)
+        end
+        return AUTH0_CONTEXT[]
+    end
+end
 
 staticfiles("assets", "assets")
 
 include("HealthCheck.jl")
+include("Session.jl")
 
 # Helper for HTML layout
-function base_html(title, content)
+function base_html(title, content; user=nothing)
+    account = isnothing(user) ? """<a href="/login">Log in</a>""" :
+        """<a href="/profile">Profile</a> | <form method="post" action="/logout" style="display: inline"><button>Log out</button></form>"""
+
     return html("""
     <!DOCTYPE html>
     <html lang="en">
@@ -26,12 +52,12 @@ function base_html(title, content)
         <title>$title</title>
         <link rel="icon" href="/assets/favicon-16x16.png" sizes="16x16">
         <link rel="icon" href="/assets/favicon-32x32.png" sizes="32x32">
-        <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.8/dist/htmx.min.js" integrity="sha384-/TgkGk7p307TH7EXJDuUlgG3Ce1UVolAOFopFekQkkXihi5u/6OCvVKyz1W+idaz" crossorigin="anonymous"></script>
+        <script src="https://cdn.jsdelivr.net/npm/htmx.org@2.0.11/dist/htmx.min.js" integrity="sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg" crossorigin="anonymous"></script>
         <link rel="stylesheet" href="/assets/styles.css">
     </head>
     <body>
         <nav>
-            <a href="/">Home</a> | <a href="/add">Add Numbers</a>
+            <a href="/">Home</a> | <a href="/add">Add Numbers</a> | $account
         </nav>
         <main>
             $content
@@ -53,7 +79,8 @@ end
 <h1>Oxygen</h1>
 <p>Welcome to OxygenTrial!</p>
 <p>Not much to see here.</p>
-"""
+""";
+        user=current_user(req)
     )
 end
 
@@ -81,7 +108,8 @@ end
 Result: <div id="result" class="result"></div>
 </p>
 
-"""
+""";
+        user=current_user(req)
     )
 end
 
@@ -134,7 +162,7 @@ function validatenumber(request, number, label)
     return html("""
     <div hx-target="this" hx-swap="outerHTML" class="$class">
         <label>$label</label><br>
-        <input name="$number" id="$number" hx-post="/validate$number" hx-indicator="#ind" value="$rawdata">
+        <input name="$number" id="$number" hx-post="/validate$number" hx-indicator="#ind" value="$(HTTP.escapehtml(rawdata))">
         <img id="ind" src="/assets/bars.svg" class="htmx-indicator"/>
         $errormsg
     </div>
@@ -168,6 +196,86 @@ end
 
 function add(a, b)
     return a + b
+end
+
+# 2. Login Route: Redirects user to Auth0 Universal Login
+@get "/login" function ()
+    ctx = auth0_context()
+    url = flow_request_authorization_code(ctx)
+    # Tie this login attempt to this browser, so a callback link can't be passed to someone else
+    state = HTTP.queryparams(HTTP.URI(url))["state"]
+    return HTTP.Response(302, ["Location" => url, set_cookie(STATE_COOKIE, state, ctx.state_timeout_secs)])
+end
+
+# 3. Callback Route: Handles the return from Auth0
+@get "/auth/callback" function (req::HTTP.Request)
+    ctx = auth0_context()
+    query = queryparams(req)
+
+    # Check `state` here: `flow_get_authorization_code` ignores a failed check
+    state = Base.get(query, "state", "")
+    if state != cookie_value(req, STATE_COOKIE) || !OpenIDConnect.validate_state(ctx, state)
+        return text("Invalid or expired login attempt.", status=400)
+    end
+    if !haskey(query, "code")
+        return text("Login failed.", status=400)
+    end
+
+    # Exchange code for tokens
+    tokens = flow_get_token(ctx, query["code"])
+    if !(tokens isa AbstractDict) || !flow_validate_id_token(ctx, tokens["id_token"])
+        return text("Login failed.", status=401)
+    end
+
+    # Get user info
+    user_info = HTTP.get(ctx.openid_config["userinfo_endpoint"],
+                         ["Authorization" => "Bearer " * tokens["access_token"]];
+                         ctx.http_tls_opts...)
+
+    id = create_session(JSON3.read(user_info.body, Dict{String,Any}))
+    return HTTP.Response(303, [
+        "Location" => "/profile",
+        set_cookie(SESSION_COOKIE, id, SESSION_SECONDS),
+        set_cookie(STATE_COOKIE, "", 0),
+    ])
+end
+
+@get "/profile" function (req::HTTP.Request)
+    user = current_user(req)
+    isnothing(user) && return HTTP.Response(302, ["Location" => "/login"])
+    response = user_page(user)
+    HTTP.setheader(response, "Cache-Control" => "no-store")
+    return response
+end
+
+# POST, so that a link or image on another site can't log the user out
+@post "/logout" function (req::HTTP.Request)
+    end_session(req)
+    ctx = auth0_context()
+    url = logout_url(ENV["AUTH0_DOMAIN"], ctx.client_id, Base.get(ENV, "AUTH0_LOGOUT_REDIRECT", ""))
+    return HTTP.Response(303, ["Location" => url, set_cookie(SESSION_COOKIE, "", 0)])
+end
+
+# Claims come from the identity provider and users can edit some of them, so
+# everything is escaped before it goes into the page.
+function user_page(user)
+    claim(key) = HTTP.escapehtml(string(Base.get(user, key, "")))
+    picture = isempty(claim("picture")) ? "" : """<img src="$(claim("picture"))" alt="Profile picture" width="96" height="96">"""
+    verified = Base.get(user, "email_verified", false) == true ? "verified" : "not verified"
+
+    return base_html(
+        "Signed in",
+        """
+<h1>Signed in</h1>
+$picture
+<p><strong>Name:</strong> $(claim("name"))</p>
+<p><strong>Nickname:</strong> $(claim("nickname"))</p>
+<p><strong>Email:</strong> $(claim("email")) ($verified)</p>
+<p><strong>User ID:</strong> $(claim("sub"))</p>
+<p><strong>Profile updated:</strong> $(claim("updated_at"))</p>
+""";
+        user=user
+    )
 end
 
 end
