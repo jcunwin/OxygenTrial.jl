@@ -1,4 +1,4 @@
-FROM julia:1.12-bookworm
+FROM julia:1.13-bookworm
 # FROM julia:1.11.2-bullseye
 
 # Add metadata
@@ -61,11 +61,11 @@ RUN julia --project -e 'using Pkg; Pkg.instantiate(); Pkg.resolve(); Pkg.test()'
 #    julia --project -e 'using Pkg; Pkg.test()'
 
 USER root
-RUN apt-get update && apt-get install -y curl
+RUN apt-get update && apt-get install -y curl dumb-init
 USER julia-user
 
 HEALTHCHECK --interval=60s --timeout=30s --start-period=30s --retries=3 \
-    CMD curl -f http://localhost:5000/health | grep -q '"status":"healthy"' || exit 1
+    CMD curl -f http://localhost:${PORT:-8080}/health | grep -q '"status":"healthy"' || exit 1
 
 #EXPOSE 5000
 
@@ -73,4 +73,6 @@ HEALTHCHECK --interval=60s --timeout=30s --start-period=30s --retries=3 \
 # Did not work!
 #ENV JULIA_PKG_PRECOMPILE_AUTO=0
 
-ENTRYPOINT ["julia", "--project=.", "web-server.jl"]
+# Julia can hang while shutting down on SIGTERM, above all during startup, so
+# dumb-init passes it on as SIGHUP (15 to 1), which ends the process at once.
+ENTRYPOINT ["dumb-init", "--rewrite", "15:1", "--", "julia", "--project=.", "web-server.jl"]

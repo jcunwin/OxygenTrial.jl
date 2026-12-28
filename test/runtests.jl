@@ -28,6 +28,18 @@ using .Constants;
     end
 
 
+    @testset "User page" begin
+        body = String(OxygenTrial.user_page(Dict(
+            "name" => "<script>alert(1)</script>",
+            "email" => "jo@example.com",
+            "email_verified" => true,
+        )).body)
+        @test occursin("jo@example.com (verified)", body)
+        @test occursin("&lt;script&gt;", body)
+        @test !occursin("<script>alert", body)
+        @test !occursin("Profile picture", body)
+    end
+
     OxygenTrial.serve(port=PORT, host=HOST, async=true, show_errors=false, show_banner=false, access_log=nothing)
 
     @testset "GET endpoint tests" begin
@@ -118,12 +130,46 @@ using .Constants;
         end
     end
 
+    @testset "Validation escapes input" begin
+        payload = "\"><script>alert(1)</script>"
+        for name in ("firstnumber", "secondnumber")
+            response = HTTP.post("$localhost/validate$name",
+                                 ["Content-Type" => "application/x-www-form-urlencoded"],
+                                 HTTP.URIs.escapeuri(Dict(name => payload)))
+            body = String(response.body)
+            @test occursin("value=\"&quot;&gt;&lt;script&gt;", body)
+            @test !occursin("<script>", body)
+        end
+    end
+
+    @testset "Sessions" begin
+        id = OxygenTrial.create_session(Dict{String,Any}("name" => "Jo"))
+        cookie = ["Cookie" => "session=$id"]
+
+        profile = HTTP.get("$localhost/profile", cookie)
+        @test profile.status == 200
+        @test occursin("Jo", String(profile.body))
+        @test occursin("Log out", String(HTTP.get("$localhost/", cookie).body))
+        @test occursin("Log in", String(HTTP.get("$localhost/").body))
+
+        anonymous = HTTP.get("$localhost/profile"; redirect=false)
+        @test anonymous.status == 302
+        @test HTTP.header(anonymous, "Location") == "/login"
+
+        OxygenTrial.end_session(HTTP.Request("POST", "/logout", cookie))
+        @test HTTP.get("$localhost/profile", cookie; redirect=false).status == 302
+
+        url = OxygenTrial.logout_url("example.auth0.com", "abc", "http://localhost:8080/")
+        @test startswith(url, "https://example.auth0.com/v2/logout?")
+        @test occursin("returnTo=http%3A%2F%2Flocalhost%3A8080%2F", url)
+    end
+
     OxygenTrial.terminate()
 
     @testset "Code quality (Aqua.jl)" begin
         Aqua.test_all(
             OxygenTrial;
-            stale_deps=(; ignore=[:Revise])
+            stale_deps=(; ignore=[:DotEnv, :Revise])
         )
     end
 
