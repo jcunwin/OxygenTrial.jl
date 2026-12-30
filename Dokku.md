@@ -1,5 +1,31 @@
 # Deploying on Dokku
 
+## Create app on remote
+
+`ssh` to dokku server.
+
+```bash
+./create_app.sh ox
+```
+
+## Enable Letsencrypt
+
+```bash
+dokku letsencrypt:active ox
+```
+
+## Check Letsencrypt auto renew is active
+
+```bash
+dokku letsencrypt:cron-job
+```
+
+If not active already scheduled:
+
+```bash
+dokku letsencrypt:cron-job --add
+```
+
 ## Push to Git remote
 
 Assuming a remote is properly set. E.g.
