@@ -1,6 +1,6 @@
 module OxygenTrial
 
-const APP_VERSION = "270101.0"
+const APP_VERSION = "270102.0"
 
 export APP_VERSION
 
@@ -113,7 +113,7 @@ Result: <div id="result" class="result"></div>
     )
 end
 
-@post "/sum" function (req::Request)
+@post "/sum" function (req::HTTP.Request)
     params = formdata(req)
     @info "Calculate POST received" params
     if !isvalidnumber(params["firstnumber"]) || !isvalidnumber(params["secondnumber"])
@@ -123,12 +123,12 @@ end
     return html("<p><strong>$(params["firstnumber"]) + $(params["secondnumber"]) = $res</strong></p>")
 end
 
-#TODO: Add validation like here: https://htmx.org/examples/inline-validation/
-@post "/validatefirstnumber" function (request)
+# Validation like example here: https://htmx.org/examples/inline-validation/
+@post "/validatefirstnumber" function (request::HTTP.Request)
     validatenumber(request, "firstnumber", "First Number")
 end
 
-@post "/validatesecondnumber" function (request)
+@post "/validatesecondnumber" function (request::HTTP.Request)
     validatenumber(request, "secondnumber", "Second Number")
 end
 
@@ -144,7 +144,7 @@ function isvalidnumber(number)
     end
 end
 
-function validatenumber(request, number, label)
+function validatenumber(request::HTTP.Request, number, label)
     println("Validating $number")
     data = formdata(request)
     println(data)
@@ -169,12 +169,12 @@ function validatenumber(request, number, label)
     """)
 end
 
-@get "/favicon.ico" function (req::Request)
-    @info "favicon.ico endpoint responding"
+@get "/favicon.ico" function (req::HTTP.Request)
+    #@info "favicon.ico endpoint responding"
     return file("assets/favicon-16x16.png")
 end
 
-@get "/greet" function (req::Request)
+@get "/greet" function (req::HTTP.Request)
     return "hello Makara!"
 end
 
@@ -186,11 +186,17 @@ end
     return html("<!DOCTYPE html>Hi $(who)!")
 end
 
-@get "/addpath/{x}/{y}" function (req::Request, x::Int, y::Int)
+@get "/addpath/{x}/{y}" function (req::HTTP.Request, x::Int, y::Int)
     return text("$x + $y = " * string(add(x, y)))
 end
 
-@get "/addparms" function (req::Request, x::Int, y::Int)
+@get "/addpath/" function (req::HTTP.Request)
+    x = 0
+    y = 0
+    return text("$x + $y = " * string(add(x, y)))
+end
+    
+@get "/addparms" function (req::HTTP.Request, x::Int, y::Int)
     return text("$x + $y = " * string(add(x, y)))
 end
 
@@ -208,7 +214,43 @@ end
 end
 
 # 3. Callback Route: Handles the return from Auth0
-@get "/auth/callback" function (req::HTTP.Request)
+@get "/auth/callback" function (req::HTTP.Request, code::String="", state::String="")
+    @info "Callback received (code+state)" code state 
+    ctx = auth0_context()
+
+    # Check `state` here: `flow_get_authorization_code` ignores a failed check
+    #state = Base.get(query, "state", "")
+    if isempty(state) ||
+       state != cookie_value(req, STATE_COOKIE) ||
+       !OpenIDConnect.validate_state(ctx, state)
+        return text("Invalid or expired login attempt.", status=400)
+    end
+
+    isempty(code) && return text("Login failed.", status=400)
+
+    # Exchange code for tokens
+    tokens = flow_get_token(ctx, code)
+    if !(tokens isa AbstractDict) || !flow_validate_id_token(ctx, tokens["id_token"])
+        return text("Login failed.", status=401)
+    end
+
+    # Get user info
+    user_info = HTTP.get(ctx.openid_config["userinfo_endpoint"],
+                         ["Authorization" => "Bearer " * tokens["access_token"]];
+                         ctx.http_tls_opts...)
+
+    id = create_session(JSON.parse(user_info.body; dicttype=Dict{String,Any}))
+    return HTTP.Response(303, [
+        "Location" => "/profile",
+        set_cookie(SESSION_COOKIE, id, SESSION_SECONDS),
+        set_cookie(STATE_COOKIE, "", 0),
+    ])
+end
+
+#=
+    # 3. Callback Route: Handles the return from Auth0
+@get "/auth/callback" function (req::Request)
+    @info "Callback received (not routed to code or code+state)" 
     ctx = auth0_context()
     query = queryparams(req)
 
@@ -239,6 +281,8 @@ end
         set_cookie(STATE_COOKIE, "", 0),
     ])
 end
+
+=#
 
 @get "/profile" function (req::HTTP.Request)
     user = current_user(req)
