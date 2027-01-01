@@ -47,6 +47,30 @@ a:hover {
   color: #23527c;
 }
 
+nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.nav-form {
+  display: inline;
+}
+
+.nav-link {
+  background: none;
+  border: 0;
+  color: #337ab7;
+  font: inherit;
+  padding: 0;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.nav-link:hover {
+  color: #23527c;
+}
+
 /* Container Styles */
 
 .container {
