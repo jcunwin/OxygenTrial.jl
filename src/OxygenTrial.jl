@@ -1,6 +1,6 @@
 module OxygenTrial
 
-const APP_VERSION = "261214.0"
+const APP_VERSION = "270101.0"
 
 export APP_VERSION
 
@@ -41,7 +41,7 @@ include("Session.jl")
 # Helper for HTML layout
 function base_html(title, content; user=nothing)
     account = isnothing(user) ? """<a href="/login">Log in</a>""" :
-        """<a href="/profile">Profile</a> | <form method="post" action="/logout" style="display: inline"><button>Log out</button></form>"""
+        """<a href="/profile">Profile</a> | <form class="nav-form" method="post" action="/logout" hx-post="/logout"><button type="submit" class="nav-link">Log out</button></form>"""
 
     return html("""
     <!DOCTYPE html>
@@ -253,7 +253,12 @@ end
     end_session(req)
     ctx = auth0_context()
     url = logout_url(ENV["AUTH0_DOMAIN"], ctx.client_id, Base.get(ENV, "AUTH0_LOGOUT_REDIRECT", ""))
-    return HTTP.Response(303, ["Location" => url, set_cookie(SESSION_COOKIE, "", 0)])
+    headers = [set_cookie(SESSION_COOKIE, "", 0)]
+    if HTTP.header(req, "HX-Request") == "true"
+        push!(headers, "HX-Redirect" => url)
+        return HTTP.Response(200, headers)
+    end
+    return HTTP.Response(303, ["Location" => url, headers...])
 end
 
 # Claims come from the identity provider and users can edit some of them, so

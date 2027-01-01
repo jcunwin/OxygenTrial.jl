@@ -149,7 +149,11 @@ using .Constants;
         profile = HTTP.get("$localhost/profile", cookie)
         @test profile.status == 200
         @test occursin("Jo", String(profile.body))
-        @test occursin("Log out", String(HTTP.get("$localhost/", cookie).body))
+        authenticated_page = String(HTTP.get("$localhost/", cookie).body)
+        @test occursin("Log out", authenticated_page)
+        @test occursin("hx-post=\"/logout\"", authenticated_page)
+        @test occursin("class=\"nav-link\"", authenticated_page)
+        @test occursin("<a href=\"/\">Home</a> | <a href=\"/add\">Add Numbers</a> | <a href=\"/profile\">Profile</a> |", authenticated_page)
         @test occursin("Log in", String(HTTP.get("$localhost/").body))
 
         anonymous = HTTP.get("$localhost/profile"; redirect=false)
