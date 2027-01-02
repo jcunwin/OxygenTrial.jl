@@ -7,6 +7,8 @@ const SESSION_SECONDS = 8 * 60 * 60
 const SESSIONS = Dict{String,NamedTuple{(:user, :expires),Tuple{Dict{String,Any},Float64}}}()
 const SESSIONS_LOCK = ReentrantLock()
 
+const LOGIN_RETURNS = Dict{String,String}()
+
 function create_session(user)
     id = randstring(RandomDevice(), 48)
     lock(SESSIONS_LOCK) do
@@ -36,6 +38,20 @@ function end_session(req)
         delete!(SESSIONS, cookie_value(req, SESSION_COOKIE))
     end
     return nothing
+end
+
+function remember_login_return(state, target)
+    @debug "Remembering login return" state target
+    lock(SESSIONS_LOCK) do
+        LOGIN_RETURNS[state] = target
+    end
+    return nothing
+end
+
+function take_login_return(state)
+    lock(SESSIONS_LOCK) do
+        return pop!(LOGIN_RETURNS, state, "/profile")
+    end
 end
 
 # `Set-Cookie` header. A `max_age` of 0 removes the cookie.
