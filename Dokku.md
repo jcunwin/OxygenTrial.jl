@@ -8,13 +8,19 @@
 ./create_app.sh ox
 ```
 
-## Enable Letsencrypt
+## Enable Let's Encrypt
+
+```bash
+dokku letsencrypt:enable ox
+```
+
+Check it is active:
 
 ```bash
 dokku letsencrypt:active ox
 ```
 
-## Check Letsencrypt auto renew is active
+## Check Let's Encrypt auto renew is active
 
 ```bash
 dokku letsencrypt:cron-job
@@ -41,7 +47,7 @@ origin  https://github.com/jcunwin/OxygenTrial.jl.git (push)
 Deploy using git:
 
 ```bash
-git push oci-tf main`
+git push oci-tf main
 ```
 
 Because there is a `Dockerfile`, the Docker deployment method will be used.
