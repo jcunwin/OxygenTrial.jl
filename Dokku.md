@@ -8,10 +8,10 @@
 ./create_app.sh ox
 ```
 
-## Enable Letsencrypt
+## Enable Let's Encrypt
 
 ```bash
-dokku letsencrypt:enale ox
+dokku letsencrypt:enable ox
 ```
 
 Check it is active:
@@ -20,7 +20,7 @@ Check it is active:
 dokku letsencrypt:active ox
 ```
 
-## Check Letsencrypt auto renew is active
+## Check Let's Encrypt auto renew is active
 
 ```bash
 dokku letsencrypt:cron-job
