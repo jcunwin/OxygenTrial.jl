@@ -1,6 +1,6 @@
 module OxygenTrial
 
-const APP_VERSION = "270102.0"
+const APP_VERSION = "270102.1"
 
 export APP_VERSION
 
@@ -57,7 +57,7 @@ function base_html(title, content; user=nothing)
     </head>
     <body>
         <nav>
-            <a href="/">Home</a> | <a href="/add">Add Numbers</a> | $account
+            <a href="/">Home</a> | <a href="/add">Add Numbers</a> | <a href="/subtract">Subtract Numbers</a> | $account
         </nav>
         <main>
             $content
@@ -113,9 +113,49 @@ Result: <div id="result" class="result"></div>
     )
 end
 
+function LoginRequired(handler)
+    return function (req::HTTP.Request)
+        if isnothing(current_user(req))
+            target = HTTP.method(req) == "GET" ? req.target : "/profile"
+            return HTTP.Response(302, ["Location" => "/login?return_to=" * HTTP.URIs.escapeuri(target)])
+        end
+        return handler(req)
+    end
+end
+
+protected = router(middleware=[LoginRequired])
+
+@get protected("/subtract") function (req::Request)
+    return base_html(
+        "Subtract Numbers",
+        """
+<h1>Subtract Numbers</h1>
+<p>
+    <form hx-post="/difference" hx-target="#result">
+        <div hx-target="this" hx-swap="outerHTML">
+            <label>First number:</label><br>
+            <input type="text" id="firstsubtractnumber" name="firstnumber" hx-post="/validatefirstsubtractnumber" hx-indicator="#first-subtract-ind">
+            <img id="first-subtract-ind" src="/assets/bars.svg" class="htmx-indicator"/>
+        </div>
+        <div hx-target="this" hx-swap="outerHTML">
+            <label>Second number:</label><br>
+            <input type="text" id="secondsubtractnumber" name="secondnumber" hx-post="/validatesubtractsecondnumber" hx-indicator="#second-subtract-ind">
+            <img id="second-subtract-ind" src="/assets/bars.svg" class="htmx-indicator"/>
+        </div>
+        <button class="btn btn-primary">Subtract</button>
+    </form>
+</p>
+<p>
+Result: <div id="result" class="result"></div>
+</p>
+""";
+        user=current_user(req)
+    )
+end
+
 @post "/sum" function (req::HTTP.Request)
     params = formdata(req)
-    @info "Calculate POST received" params
+    @debug "Calculate POST received" params
     if !isvalidnumber(params["firstnumber"]) || !isvalidnumber(params["secondnumber"])
         return "There was a problem with one or more of your numbers."
     end
@@ -123,9 +163,27 @@ end
     return html("<p><strong>$(params["firstnumber"]) + $(params["secondnumber"]) = $res</strong></p>")
 end
 
+@post protected("/difference") function (req::HTTP.Request)
+    params = formdata(req)
+    @debug "Subtract POST received" params
+    if !isvalidnumber(params["firstnumber"]) || !isvalidnumber(params["secondnumber"])
+        return "There was a problem with one or more of your numbers."
+    end
+    res = subtract(parse(Float64, params["firstnumber"]), parse(Float64, params["secondnumber"]))
+    return html("<p><strong>$(params["firstnumber"]) - $(params["secondnumber"]) = $res</strong></p>")
+end
+
 # Validation like example here: https://htmx.org/examples/inline-validation/
 @post "/validatefirstnumber" function (request::HTTP.Request)
     validatenumber(request, "firstnumber", "First Number")
+end
+
+@post protected("/validatefirstsubtractnumber") function (request::HTTP.Request)
+    validatenumber(request, "firstnumber", "First Number")
+end
+
+@post protected("/validatesubtractsecondnumber") function (request::HTTP.Request)
+    validatenumber(request, "secondnumber", "Second Number")
 end
 
 @post "/validatesecondnumber" function (request::HTTP.Request)
@@ -136,18 +194,17 @@ end
 function isvalidnumber(number)
     try
         parsedvalue = parse(Float64, number)
-        println("Parsed ok: $parsedvalue")
+        @debug "Parsed ok:" parsedvalue
         return true
     catch e
-        println("Exception: $e")
+        @debug "Exception: $e"
         return false
     end
 end
 
 function validatenumber(request::HTTP.Request, number, label)
-    println("Validating $number")
     data = formdata(request)
-    println(data)
+    @debug "Validating $number" data
     rawdata = data[number]
     errormsg = ""
     class = ""
@@ -170,7 +227,7 @@ function validatenumber(request::HTTP.Request, number, label)
 end
 
 @get "/favicon.ico" function (req::HTTP.Request)
-    #@info "favicon.ico endpoint responding"
+    @debug "favicon.ico endpoint responding"
     return file("assets/favicon-16x16.png")
 end
 
@@ -204,18 +261,39 @@ function add(a, b)
     return a + b
 end
 
+function subtract(a, b)
+    return a - b
+end
+
 # 2. Login Route: Redirects user to Auth0 Universal Login
+@get "/login" function (req::HTTP.Request, return_to::String="/profile")
+    @debug "Login requested" return_to
+    ctx = auth0_context()
+    url = flow_request_authorization_code(ctx)
+    # Tie this login attempt to this browser, so a callback link can't be passed to someone else
+    state = HTTP.queryparams(HTTP.URI(url))["state"]
+    @debug "Saving target in cookie" return_to
+    remember_login_return(state, safe_login_return(return_to))
+    return HTTP.Response(302, [
+        "Location" => url,
+        set_cookie(STATE_COOKIE, state, ctx.state_timeout_secs),
+    ])
+end
+
+#=
 @get "/login" function ()
+    @info "Login route called without return_to parameter, defaulting to /profile"
     ctx = auth0_context()
     url = flow_request_authorization_code(ctx)
     # Tie this login attempt to this browser, so a callback link can't be passed to someone else
     state = HTTP.queryparams(HTTP.URI(url))["state"]
     return HTTP.Response(302, ["Location" => url, set_cookie(STATE_COOKIE, state, ctx.state_timeout_secs)])
 end
+=#
 
 # 3. Callback Route: Handles the return from Auth0
 @get "/auth/callback" function (req::HTTP.Request, code::String="", state::String="")
-    @info "Callback received (code+state)" code state 
+    @debug "Callback received (code+state)" code state 
     ctx = auth0_context()
 
     # Check `state` here: `flow_get_authorization_code` ignores a failed check
@@ -240,11 +318,21 @@ end
                          ctx.http_tls_opts...)
 
     id = create_session(JSON.parse(user_info.body; dicttype=Dict{String,Any}))
+    return_to = take_login_return(state)
+    @debug "Login successful, redirecting to $return_to"
     return HTTP.Response(303, [
-        "Location" => "/profile",
+        "Location" => return_to,
         set_cookie(SESSION_COOKIE, id, SESSION_SECONDS),
         set_cookie(STATE_COOKIE, "", 0),
     ])
+end
+
+function safe_login_return(target)
+    valid = startswith(target, "/") &&
+            !startswith(target, "//") &&
+            !occursin("\\", target) &&
+            all(char -> !iscntrl(char), target)
+    return valid ? target : "/profile"
 end
 
 #=
@@ -284,9 +372,8 @@ end
 
 =#
 
-@get "/profile" function (req::HTTP.Request)
+@get protected("/profile") function (req::HTTP.Request)
     user = current_user(req)
-    isnothing(user) && return HTTP.Response(302, ["Location" => "/login"])
     response = user_page(user)
     HTTP.setheader(response, "Cache-Control" => "no-store")
     return response

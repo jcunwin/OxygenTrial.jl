@@ -25,8 +25,20 @@ using .Constants;
         @test isapprox(OxygenTrial.add(1.5, 2), 3.5)
         @test isapprox(OxygenTrial.add(0, 0.0), 0.0)
         @test isapprox(OxygenTrial.add(-1.0, 1), 0.0)
+
+        @test OxygenTrial.subtract(5, 2) == 3
+        @test OxygenTrial.subtract(2, 5) == -3
     end
 
+    @testset "Validation tests" begin
+        @test OxygenTrial.isvalidnumber("123")
+        @test OxygenTrial.isvalidnumber("-123.45")
+        @test OxygenTrial.isvalidnumber("0.001")
+        @test OxygenTrial.isvalidnumber("123e-4")
+        @test !OxygenTrial.isvalidnumber("abc")
+        @test !OxygenTrial.isvalidnumber("")
+        @test !OxygenTrial.isvalidnumber("12a3")
+    end
 
     @testset "User page" begin
         body = String(OxygenTrial.user_page(Dict(
@@ -153,12 +165,24 @@ using .Constants;
         @test occursin("Log out", authenticated_page)
         @test occursin("hx-post=\"/logout\"", authenticated_page)
         @test occursin("class=\"nav-link\"", authenticated_page)
-        @test occursin("<a href=\"/\">Home</a> | <a href=\"/add\">Add Numbers</a> | <a href=\"/profile\">Profile</a> |", authenticated_page)
+        @test occursin("<a href=\"/\">Home</a> | <a href=\"/add\">Add Numbers</a> | <a href=\"/subtract\">Subtract Numbers</a> | <a href=\"/profile\">Profile</a> |", authenticated_page)
         @test occursin("Log in", String(HTTP.get("$localhost/").body))
+
+        subtract_page = HTTP.get("$localhost/subtract", cookie)
+        @test subtract_page.status == 200
+        @test occursin("Subtract Numbers", String(subtract_page.body))
+
+        anonymous_subtract = HTTP.get("$localhost/subtract"; redirect=false)
+        @test anonymous_subtract.status == 302
+        @test HTTP.header(anonymous_subtract, "Location") == "/login?return_to=%2Fsubtract"
+
+        OxygenTrial.remember_login_return("test-state", "/subtract")
+        @test OxygenTrial.take_login_return("test-state") == "/subtract"
+        @test OxygenTrial.take_login_return("test-state") == "/profile"
 
         anonymous = HTTP.get("$localhost/profile"; redirect=false)
         @test anonymous.status == 302
-        @test HTTP.header(anonymous, "Location") == "/login"
+        @test HTTP.header(anonymous, "Location") == "/login?return_to=%2Fprofile"
 
         OxygenTrial.end_session(HTTP.Request("POST", "/logout", cookie))
         @test HTTP.get("$localhost/profile", cookie; redirect=false).status == 302
